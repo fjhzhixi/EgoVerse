@@ -1,21 +1,60 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+PROFILE="${PROFILE:-}"
+ENV_FILE="${ENV_FILE:-$PWD/.egoverse_env}"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -p|--profile)
+      PROFILE="$2"
+      shift 2
+      ;;
+    -o|--env-file)
+      ENV_FILE="$2"
+      shift 2
+      ;;
+    -h|--help)
+      cat <<'EOF'
+Usage: setup_secret.sh [--profile PROFILE] [--env-file PATH]
+
+Options:
+  -p, --profile   AWS CLI profile to use for Secrets Manager requests
+  -o, --env-file  Output path for the generated env file
+  -h, --help      Show this help message
+EOF
+      exit 0
+      ;;
+    *)
+      echo "Unknown argument: $1" >&2
+      exit 1
+      ;;
+  esac
+done
+
 # Configuration (override with environment variables as needed)
 REGION="${REGION:-us-east-2}"
 DB_SECRET_NAME="${DB_SECRET_NAME:-rds/appdb/appuser}"
 PUBLIC_DB_SECRET_NAME="${PUBLIC_DB_SECRET_NAME:-rds/appdb/appuser-readonly}"
 R2_SECRET_NAME="${R2_SECRET_NAME:-r2/rldb/credentials}"
 PUBLIC_R2_SECRET_NAME="${PUBLIC_R2_SECRET_NAME:-r2/rldb/public/credentials}"
-ENV_FILE="${ENV_FILE:-$HOME/.egoverse_env}"
 BUCKET="${BUCKET:-rldb}"
 
+AWS_CMD=(aws)
+if [[ -n "$PROFILE" ]]; then
+  AWS_CMD+=(--profile "$PROFILE")
+fi
+
 echo "=== Downloading EgoVerse env from Secrets Manager ==="
+if [[ -n "$PROFILE" ]]; then
+  echo "Using AWS profile: $PROFILE"
+fi
+echo "Env output: $ENV_FILE"
 
 SECRET_ARN=""
 EFFECTIVE_DB_SECRET_NAME=""
 if SECRET_ARN="$(
-  aws secretsmanager describe-secret \
+  "${AWS_CMD[@]}" secretsmanager describe-secret \
     --secret-id "$DB_SECRET_NAME" \
     --region "$REGION" \
     --query 'ARN' \
@@ -23,7 +62,7 @@ if SECRET_ARN="$(
 )"; then
   EFFECTIVE_DB_SECRET_NAME="$DB_SECRET_NAME"
 elif [[ "$PUBLIC_DB_SECRET_NAME" != "$DB_SECRET_NAME" ]] && SECRET_ARN="$(
-  aws secretsmanager describe-secret \
+  "${AWS_CMD[@]}" secretsmanager describe-secret \
     --secret-id "$PUBLIC_DB_SECRET_NAME" \
     --region "$REGION" \
     --query 'ARN' \
@@ -35,7 +74,7 @@ else
 fi
 
 if R2_SECRET_JSON="$(
-  aws secretsmanager get-secret-value \
+  "${AWS_CMD[@]}" secretsmanager get-secret-value \
     --secret-id "$R2_SECRET_NAME" \
     --region "$REGION" \
     --query 'SecretString' \
@@ -43,7 +82,7 @@ if R2_SECRET_JSON="$(
 )"; then
   :
 elif [[ "$PUBLIC_R2_SECRET_NAME" != "$R2_SECRET_NAME" ]] && R2_SECRET_JSON="$(
-  aws secretsmanager get-secret-value \
+  "${AWS_CMD[@]}" secretsmanager get-secret-value \
     --secret-id "$PUBLIC_R2_SECRET_NAME" \
     --region "$REGION" \
     --query 'SecretString' \
